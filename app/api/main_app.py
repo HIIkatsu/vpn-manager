@@ -55,7 +55,7 @@ async def health() -> dict[str, str]:
 
 @app.get("/webhook/sub/{user_uuid}")
 async def get_subscription(user_uuid: str, request: Request, session: AsyncSession = Depends(get_async_session)):
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = request.headers.get("x-real-ip") or (request.headers.get("x-forwarded-for", "").split(",")[0].strip() if request.headers.get("x-forwarded-for") else None) or (request.client.host if request.client else "unknown")
     if not rate_limiter.allow(f"sub:{client_ip}", settings.SUBSCRIPTION_RATE_LIMIT_PER_MINUTE, 60):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many requests")
 
@@ -100,7 +100,7 @@ async def telegram_webhook(request: Request) -> dict[str, bool]:
 
 @app.post("/webhook/yookassa")
 async def yookassa_webhook(request: Request, session: AsyncSession = Depends(get_async_session)) -> dict[str, str]:
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = request.headers.get("x-real-ip") or (request.headers.get("x-forwarded-for", "").split(",")[0].strip() if request.headers.get("x-forwarded-for") else None) or (request.client.host if request.client else "unknown")
     if not rate_limiter.allow(f"yk:{client_ip}", settings.YOOKASSA_RATE_LIMIT_PER_MINUTE, 60):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many requests")
 
@@ -109,10 +109,6 @@ async def yookassa_webhook(request: Request, session: AsyncSession = Depends(get
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden IP")
 
     yookassa = YooKassaService()
-    auth_header = request.headers.get("Authorization")
-    expected_auth = settings.YOOKASSA_WEBHOOK_AUTH or yookassa.expected_basic_auth()
-    if not auth_header or auth_header.strip() != expected_auth:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authorization")
 
     notification = yookassa.parse_notification(await request.json())
     if notification is None or notification.event != "payment.succeeded":
