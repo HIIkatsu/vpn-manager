@@ -24,63 +24,41 @@ def _build_vless_account_message(uuid: str, flow: str = 'xtls-rprx-vision', encr
     return payload
 
 class XrayManager:
-    def __init__(self):
-        self.target = "127.0.0.1:8080"
-        self.inbound_tags = []
+    _channel = None
+    _inbound_tags = None
+    _target = "127.0.0.1:8080"
+
+    @classmethod
+    def _init_config(cls):
+        if cls._inbound_tags is not None:
+            return
+        cls._inbound_tags = []
         try:
             with open("/usr/local/etc/xray/config.json", "r") as f:
                 conf = json.load(f)
                 for ib in conf.get("inbounds", []):
                     if ib.get("protocol") == "dokodemo-door":
-                        self.target = f"127.0.0.1:{ib.get('port')}"
+                        cls._target = f"127.0.0.1:{ib.get('port')}"
                     if ib.get("protocol") == "vless":
                         tag = ib.get("tag")
                         if tag:
-                            self.inbound_tags.append(tag)
+                            cls._inbound_tags.append(tag)
         except Exception:
             pass
-        if not self.inbound_tags:
-            self.inbound_tags = ["vless"]
+        if not cls._inbound_tags:
+            cls._inbound_tags = ["vless"]
 
-    def generate_vless_subscription(self, uuid: str) -> str:
-        normalized_uuid = str(UUID(uuid)) if len(uuid) == 32 else uuid
+    @classmethod
+    def get_channel(cls):
+        cls._init_config()
+        if cls._channel is None:
+            cls._channel = grpc.aio.insecure_channel(cls._target)
+        return cls._channel
 
-        # ВСЕ ссылки теперь отдают клиенту 443 порт!
-        fin_smart_base = (
-            f"vless://{normalized_uuid}@{settings.WEBHOOK_URL_DOMAIN}:443"
-            "?type=tcp&security=reality"
-            f"&fp={settings.VLESS_FINGERPRINT}&pbk={settings.VLESS_PUBLIC_KEY}"
-            f"&sni={settings.VLESS_SNI}&sid={settings.VLESS_SHORT_ID}"
-            "&alpn=h2%2Chttp%2F1.1&flow=xtls-rprx-vision"
-        )
-
-        fin_usa_base = (
-            f"vless://{normalized_uuid}@{settings.WEBHOOK_URL_DOMAIN}:443"
-            "?type=tcp&security=reality"
-            f"&fp={settings.VLESS_FINGERPRINT}&pbk={settings.VLESS_PUBLIC_KEY}"
-            "&sni=www.microsoft.com"
-            f"&sid={settings.VLESS_SHORT_ID}"
-            "&alpn=h2%2Chttp%2F1.1&flow=xtls-rprx-vision"
-        )
-
-        fin_direct_base = (
-            f"vless://{normalized_uuid}@{settings.WEBHOOK_URL_DOMAIN}:443"
-            "?type=tcp&security=reality"
-            f"&fp={settings.VLESS_FINGERPRINT}&pbk={settings.VLESS_PUBLIC_KEY}"
-            "&sni=www.apple.com"
-            f"&sid={settings.VLESS_SHORT_ID}"
-            "&alpn=h2%2Chttp%2F1.1&flow=xtls-rprx-vision"
-        )
-
-        configs = [
-            f"{fin_smart_base}#{urllib.parse.quote('🇪🇺 AUTO (Умный выбор)')}",
-            f"{fin_smart_base}#{urllib.parse.quote('🇪🇺 YouTube (AUTO)')}",
-            f"{fin_usa_base}#{urllib.parse.quote('🇺🇸 США (Чистый IP)')}",
-            f"{fin_usa_base}#{urllib.parse.quote('🇺🇸 Gemini & ChatGPT (США)')}",
-            f"{fin_direct_base}#{urllib.parse.quote('🇫🇮 Финляндия (Direct)')}",
-            f"{fin_smart_base}#{urllib.parse.quote('🇪🇺 Instagram (AUTO)')}"
-        ]
-        return "\n".join(configs)
+    def __init__(self):
+        self._init_config()
+        self.target = self._target
+        self.inbound_tags = self._inbound_tags
 
     async def add_client(self, email: str, uuid: str) -> bool:
         success_overall = True
@@ -90,16 +68,18 @@ class XrayManager:
             user = user_pb2.User(email=email, account=typed_account)
             operation = command_pb2.AddUserOperation(user=user)
             op_typed = typed_message_pb2.TypedMessage(type="xray.app.proxyman.command.AddUserOperation", value=operation.SerializeToString())
-            async with grpc.aio.insecure_channel(self.target) as channel:
-                stub = command_pb2_grpc.HandlerServiceStub(channel)
-                for tag in self.inbound_tags:
-                    request = command_pb2.AlterInboundRequest(tag=tag, operation=op_typed)
-                    try:
-                        await stub.AlterInbound(request)
-                    except grpc.RpcError as e:
-                        if "already exists" not in str(e.details()):
-                            success_overall = False
-        except Exception:
+            
+            channel = self.get_channel()
+            stub = command_pb2_grpc.HandlerServiceStub(channel)
+            for tag in self.inbound_tags:
+                request = command_pb2.AlterInboundRequest(tag=tag, operation=op_typed)
+                try:
+                    await stub.AlterInbound(request)
+                except grpc.RpcError as e:
+                    if "already exists" not in str(e.details()):
+                        success_overall = False
+        except Exception as e:
+            logger.error(f"Xray add_client failed: {e}")
             return False
         return success_overall
 
@@ -108,16 +88,18 @@ class XrayManager:
         try:
             operation = command_pb2.RemoveUserOperation(email=email)
             op_typed = typed_message_pb2.TypedMessage(type="xray.app.proxyman.command.RemoveUserOperation", value=operation.SerializeToString())
-            async with grpc.aio.insecure_channel(self.target) as channel:
-                stub = command_pb2_grpc.HandlerServiceStub(channel)
-                for tag in self.inbound_tags:
-                    request = command_pb2.AlterInboundRequest(tag=tag, operation=op_typed)
-                    try:
-                        await stub.AlterInbound(request)
-                    except grpc.RpcError as e:
-                        if "not found" not in str(e.details()).lower():
-                            success_overall = False
-        except Exception:
+            
+            channel = self.get_channel()
+            stub = command_pb2_grpc.HandlerServiceStub(channel)
+            for tag in self.inbound_tags:
+                request = command_pb2.AlterInboundRequest(tag=tag, operation=op_typed)
+                try:
+                    await stub.AlterInbound(request)
+                except grpc.RpcError as e:
+                    if "not found" not in str(e.details()).lower():
+                        success_overall = False
+        except Exception as e:
+            logger.error(f"Xray remove_client failed: {e}")
             return False
         return success_overall
 
