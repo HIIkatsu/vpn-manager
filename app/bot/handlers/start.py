@@ -8,7 +8,7 @@ from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKe
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.handlers.profile import get_profile_data
-from app.bot.handlers.hub import home_text, home_keyboard
+from app.bot.handlers.hub import home_text, home_keyboard, ensure_menu_button
 from app.core.settings import settings
 from app.services.user_service import UserService
 from app.services.node_sync import ActivePushDispatcher
@@ -54,9 +54,10 @@ async def start_handler(message: Message, command: CommandObject, session: Async
     
     # ПРОВЕРКА: Если ОС выбрана, сразу кидаем в главное меню
     if user and user.preferred_os and not is_new:
+        await ensure_menu_button(user)
         msg = await message.answer("Загрузка...", reply_markup=main_keyboard)
         await msg.delete()
-        await message.answer(home_text(user), reply_markup=home_keyboard())
+        await message.answer(home_text(user), parse_mode="HTML", reply_markup=home_keyboard(user))
         return
         
     if is_new:
@@ -76,7 +77,7 @@ async def start_handler(message: Message, command: CommandObject, session: Async
 async def back_to_main_callback(callback: CallbackQuery, user_service: UserService) -> None:
     user = await user_service.get_by_telegram_id(callback.from_user.id)
     if user:
-        await callback.message.edit_text(home_text(user), parse_mode="HTML", reply_markup=home_keyboard())
+        await callback.message.edit_text(home_text(user), parse_mode="HTML", reply_markup=home_keyboard(user))
     else:
         await callback.message.edit_text(get_welcome_text(), reply_markup=main_inline_keyboard)
     await callback.answer()

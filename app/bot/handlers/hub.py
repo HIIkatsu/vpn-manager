@@ -5,7 +5,8 @@ import time
 from datetime import datetime, timezone
 
 from aiogram import F, Router
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 from sqlalchemy import select
 
 from app.bot.handlers.profile import _fetch_user_traffic_bytes, format_bytes
@@ -48,6 +49,10 @@ def _is_active(user: User) -> bool:
     return end > datetime.now(timezone.utc)
 
 
+def _cabinet_url(user: User) -> str:
+    return f"https://{settings.WEBHOOK_URL_DOMAIN}/cabinet/{user.vless_uuid}?os={getattr(user, 'preferred_os', 'android')}"
+
+
 def home_text(user: User) -> str:
     active = _is_active(user)
     if active:
@@ -57,35 +62,67 @@ def home_text(user: User) -> str:
     else:
         status = "⚪ <b>Подписка не активна</b>"
     if user.sub_end_date:
-        end = user.sub_end_date.strftime("%d.%m.%Y, %H:%M")
+        end = user.sub_end_date.strftime("%d.%m.%Y")
         until = f"до <b>{end}</b>"
     else:
         until = "<b>без ограничения срока</b>"
-    used = int(user.traffic_total_bytes or 0)
+    used = format_bytes(int(user.traffic_total_bytes or 0))
     return (
-        "✦ <b>AnKo Smart VPN</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        f"{status}\n"
-        f"📅 Доступ {until}\n"
-        f"📱 Устройства: <b>{device_count(user)}</b> из <b>{MAX_DEVICES}</b>\n"
-        f"📊 Трафик: <b>{format_bytes(used)}</b>\n\n"
-        "<i>Один профиль — весь интернет. Российские сервисы идут через Москву, остальное — через быстрый зарубежный выход.</i>"
+        "⚡ <b>AnKo VPN</b>\n"
+        "\n"
+        f"<blockquote>{status}\n"
+        f"📅 Доступ {until} · 📱 {device_count(user)}/{MAX_DEVICES} устройств\n"
+        f"📊 Трафик: <b>{used}</b></blockquote>\n"
+        "\n"
+        "🇷🇺 Россия — через Москву\n"
+        "🌍 Остальной мир — быстрый зарубежный выход\n"
+        "\n"
+        "<i>Нажмите «Открыть приложение» — там всё управление в одном месте.</i>"
     )
 
 
-def home_keyboard() -> InlineKeyboardMarkup:
+def home_keyboard(user: User | None = None) -> InlineKeyboardMarkup:
+    rows = []
+    if user is not None:
+        rows.append([InlineKeyboardButton(text="🌐 Открыть приложение", web_app=WebAppInfo(url=_cabinet_url(user)))])
+    if user is not None and not _is_active(user):
+        rows.append([
+            InlineKeyboardButton(text="💳 Продлить подписку", callback_data="menu_subscription"),
+            InlineKeyboardButton(text="⚙️ Управление", callback_data="hub_more"),
+        ])
+    else:
+        rows.append([
+            InlineKeyboardButton(text="🚀 Подключить VPN", callback_data="menu_connect"),
+            InlineKeyboardButton(text="⚙️ Управление", callback_data="hub_more"),
+        ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def hub_more_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🚀 Подключить VPN", callback_data="menu_connect"),
-         InlineKeyboardButton(text="📱 Устройства", callback_data="hub_devices")],
+        [InlineKeyboardButton(text="📱 Устройства", callback_data="hub_devices"),
+         InlineKeyboardButton(text="🎛 Маршрутизация", callback_data="hub_routing")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="menu_profile"),
          InlineKeyboardButton(text="💳 Подписка", callback_data="menu_subscription")],
-        [InlineKeyboardButton(text="🎛 Маршрутизация", callback_data="hub_routing"),
-         InlineKeyboardButton(text="📡 Статус", callback_data="menu_status")],
-        [InlineKeyboardButton(text="🎁 Пригласить друга", callback_data="menu_referral"),
+        [InlineKeyboardButton(text="📡 Статус", callback_data="menu_status"),
          InlineKeyboardButton(text="🆘 Помощь", callback_data="menu_help")],
-        [InlineKeyboardButton(text="📖 Инструкция", url="https://neurosmmai.ru/setup"),
-         InlineKeyboardButton(text="📜 Правила", url="https://telegra.ph/Politika-konfidencialnosti-05-31-52")],
+        [InlineKeyboardButton(text="🎁 Пригласить друга", callback_data="menu_referral"),
+         InlineKeyboardButton(text="📖 Инструкция", url="https://neurosmmai.ru/setup")],
+        [InlineKeyboardButton(text="🏠 В главное меню", callback_data="hub_home")],
     ])
+
+
+async def ensure_menu_button(user: User) -> None:
+    """Give the user a persistent Telegram menu button that opens the cabinet Web App."""
+    try:
+        from aiogram.types import MenuButtonWebApp
+        from app.bot.core import bot
+        await bot.set_chat_menu_button(
+            chat_id=user.telegram_id,
+            menu_button=MenuButtonWebApp(text="AnKo VPN", web_app=WebAppInfo(url=_cabinet_url(user))),
+        )
+    except Exception:
+        logger.debug("Unable to set chat menu button", exc_info=True)
 
 
 def devices_text_keyboard(user: User) -> tuple[str, InlineKeyboardMarkup]:
@@ -150,13 +187,33 @@ def routing_text_keyboard(user: User) -> tuple[str, InlineKeyboardMarkup]:
     return text, InlineKeyboardMarkup(inline_keyboard=kb)
 
 
+@router.message(Command("app"))
+async def app_command(message: Message, user_service) -> None:
+    user = await user_service.get_by_telegram_id(message.from_user.id)
+    if not user:
+        await message.answer("Отправьте /start, чтобы создать профиль.")
+        return
+    await ensure_menu_button(user)
+    await message.answer(home_text(user), parse_mode="HTML", reply_markup=home_keyboard(user))
+
+
 @router.callback_query(F.data == "hub_home")
 async def hub_home(callback: CallbackQuery, user_service) -> None:
     user = await user_service.get_by_telegram_id(callback.from_user.id)
     if not user:
         await callback.answer("Профиль не найден", show_alert=True)
         return
-    await callback.message.edit_text(home_text(user), parse_mode="HTML", reply_markup=home_keyboard())
+    await ensure_menu_button(user)
+    await callback.message.edit_text(home_text(user), parse_mode="HTML", reply_markup=home_keyboard(user))
+    await callback.answer()
+
+
+@router.callback_query(F.data == "hub_more")
+async def hub_more(callback: CallbackQuery) -> None:
+    await callback.message.edit_text(
+        "⚙️ <b>Управление</b>\n\nВыберите раздел — всё остальное осталось здесь, чтобы главный экран был чистым.",
+        parse_mode="HTML", reply_markup=hub_more_keyboard()
+    )
     await callback.answer()
 
 
