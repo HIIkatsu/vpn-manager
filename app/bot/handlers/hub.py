@@ -209,6 +209,11 @@ async def hub_device_add_create(callback: CallbackQuery, session) -> None:
     device = new_device(LABELS[kind])
     user.extra_devices = devices + [device]
     await session.commit()
+    if any(v is False for v in (user.route_prefs or {}).values()):
+        try:
+            await rebuild_user_routing_rules(session)
+        except Exception:
+            logger.exception("Failed to refresh routing preferences after adding device")
     text = (
         "✅ <b>Устройство добавлено</b>\n\n"
         f"{device['label']} — отдельный ключ готов.\n\n"
@@ -237,6 +242,11 @@ async def hub_device_delete(callback: CallbackQuery, session, user_service) -> N
         return
     user.extra_devices = [d for d in devices if d.get("uuid") != device_uuid]
     await session.commit()
+    if any(v is False for v in (user.route_prefs or {}).values()):
+        try:
+            await rebuild_user_routing_rules(session)
+        except Exception:
+            logger.exception("Failed to refresh routing preferences after removing device")
     text, kb = devices_text_keyboard(user)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer("Устройство удалено. Доступ будет отозван в течение ~10 секунд.")
