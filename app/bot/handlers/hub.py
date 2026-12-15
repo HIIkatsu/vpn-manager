@@ -21,11 +21,11 @@ router = Router()
 logger = logging.getLogger(__name__)
 
 LABELS = {
-    "phone": "📱 Телефон",
-    "laptop": "💻 Ноутбук",
-    "tv": "📺 ТВ / приставка",
-    "tablet": "📟 Планшет",
-    "other": "📦 Другое устройство",
+    "phone": "Телефон",
+    "laptop": "Ноутбук",
+    "tv": "ТВ / приставка",
+    "tablet": "Планшет",
+    "other": "Другое устройство",
 }
 ROUTE_BUTTONS = {
     "ads_blocked": ("🛡 Реклама", "Реклама заблокирована", "Реклама пропускается"),
@@ -56,59 +56,51 @@ def _cabinet_url(user: User) -> str:
 def home_text(user: User) -> str:
     active = _is_active(user)
     if active:
-        status = "🟢 <b>Подключение активно</b>"
+        status = "Подписка активна"
     elif user.is_active:
-        status = "🟡 <b>Срок подписки истёк</b>"
+        status = "Срок подписки истёк"
     else:
-        status = "⚪ <b>Подписка не активна</b>"
-    if user.sub_end_date:
-        end = user.sub_end_date.strftime("%d.%m.%Y")
-        until = f"до <b>{end}</b>"
-    else:
-        until = "<b>без ограничения срока</b>"
+        status = "Подписка не активна"
+    until = f"до <b>{user.sub_end_date.strftime('%d.%m.%Y')}</b>" if user.sub_end_date else "<b>без ограничения срока</b>"
     used = format_bytes(int(user.traffic_total_bytes or 0))
     return (
-        "⚡ <b>AnKo VPN</b>\n"
-        "\n"
-        f"<blockquote>{status}\n"
-        f"📅 Доступ {until} · 📱 {device_count(user)}/{MAX_DEVICES} устройств\n"
-        f"📊 Трафик: <b>{used}</b></blockquote>\n"
-        "\n"
-        "🇷🇺 Россия — через Москву\n"
-        "🌍 Остальной мир — быстрый зарубежный выход\n"
-        "\n"
-        "<i>Нажмите «Открыть приложение» — там всё управление в одном месте.</i>"
+        "<b>AnKo VPN</b>\n"
+        "<blockquote>"
+        f"<b>{status}</b>\n"
+        f"Доступ {until}\n"
+        f"Устройства {device_count(user)}/{MAX_DEVICES} · Трафик {used}"
+        "</blockquote>\n"
+        "Российские сервисы — через Москву.\n"
+        "Остальной интернет — через быстрый зарубежный выход.\n\n"
+        "<i>Управление подпиской и устройствами — в приложении.</i>"
     )
 
 
 def home_keyboard(user: User | None = None) -> InlineKeyboardMarkup:
     rows = []
     if user is not None:
-        rows.append([InlineKeyboardButton(text="🌐 Открыть приложение", web_app=WebAppInfo(url=_cabinet_url(user)))])
-    if user is not None and not _is_active(user):
+        app_button = InlineKeyboardButton(text="Открыть приложение", web_app=WebAppInfo(url=_cabinet_url(user)))
+        if _is_active(user):
+            rows.append([app_button, InlineKeyboardButton(text="Подключить", callback_data="menu_connect")])
+        else:
+            rows.append([app_button, InlineKeyboardButton(text="Продлить", callback_data="menu_subscription")])
         rows.append([
-            InlineKeyboardButton(text="💳 Продлить подписку", callback_data="menu_subscription"),
-            InlineKeyboardButton(text="⚙️ Управление", callback_data="hub_more"),
-        ])
-    else:
-        rows.append([
-            InlineKeyboardButton(text="🚀 Подключить VPN", callback_data="menu_connect"),
-            InlineKeyboardButton(text="⚙️ Управление", callback_data="hub_more"),
+            InlineKeyboardButton(text="Устройства", callback_data="hub_devices"),
+            InlineKeyboardButton(text="Настройки", callback_data="hub_more"),
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def hub_more_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📱 Устройства", callback_data="hub_devices"),
-         InlineKeyboardButton(text="🎛 Маршрутизация", callback_data="hub_routing")],
-        [InlineKeyboardButton(text="👤 Профиль", callback_data="menu_profile"),
-         InlineKeyboardButton(text="💳 Подписка", callback_data="menu_subscription")],
-        [InlineKeyboardButton(text="📡 Статус", callback_data="menu_status"),
-         InlineKeyboardButton(text="🆘 Помощь", callback_data="menu_help")],
-        [InlineKeyboardButton(text="🎁 Пригласить друга", callback_data="menu_referral"),
-         InlineKeyboardButton(text="📖 Инструкция", url="https://neurosmmai.ru/setup")],
-        [InlineKeyboardButton(text="🏠 В главное меню", callback_data="hub_home")],
+        [InlineKeyboardButton(text="Маршрутизация", callback_data="hub_routing"),
+         InlineKeyboardButton(text="Подписка", callback_data="menu_subscription")],
+        [InlineKeyboardButton(text="Профиль", callback_data="menu_profile"),
+         InlineKeyboardButton(text="Статус", callback_data="menu_status")],
+        [InlineKeyboardButton(text="Помощь", callback_data="menu_help"),
+         InlineKeyboardButton(text="Инструкция", url="https://neurosmmai.ru/setup")],
+        [InlineKeyboardButton(text="Пригласить друга", callback_data="menu_referral"),
+         InlineKeyboardButton(text="Назад", callback_data="hub_home")],
     ])
 
 
@@ -129,42 +121,46 @@ def devices_text_keyboard(user: User) -> tuple[str, InlineKeyboardMarkup]:
     devices = extra_devices(user)
     total = 1 + len(devices)
     bindings = dict(getattr(user, 'device_bindings', None) or {})
+
     def mark(uuid_value):
-        return '✅ активировано' if bindings.get(str(uuid_value)) else '○ ожидает активации'
+        return 'активирован' if bindings.get(str(uuid_value)) else 'ожидает активации'
+
     text = (
-        "📱 <b>Ваши устройства</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        f"<b>{total} из {MAX_DEVICES}</b> слотов занято.\n\n"
-        f"1. 🔑 Основное устройство · {mark(user.vless_uuid)}\n"
+        "<b>Устройства</b>\n"
+        f"<blockquote>{total} из {MAX_DEVICES} · привязка активна</blockquote>\n"
+        f"1. Основной ключ — {mark(user.vless_uuid)}\n"
     )
     for i, d in enumerate(devices, start=2):
-        text += f"{i}. {d.get('label', 'Устройство')} · {mark(d.get('uuid', ''))}\n"
-    text += "\n<i>UUID привязывается к устройству при первом обновлении подписки. Сброс привязки — не чаще 1 раза в 7 дней.</i>"
+        text += f"{i}. {d.get('label', 'Устройство')} — {mark(d.get('uuid', ''))}\n"
+    text += "\nПри первом обновлении подписки ключ привязывается к устройству. Сброс — не чаще 1 раза в 7 дней."
+
     rows = []
+    primary = InlineKeyboardButton(text="Основной ключ", copy_text={"text": _sub_url(str(user.vless_uuid))})
+    if total < MAX_DEVICES:
+        rows.append([primary, InlineKeyboardButton(text="Добавить", callback_data="hub_device_add")])
+    else:
+        rows.append([primary, InlineKeyboardButton(text="Лимит 3/3", callback_data="hub_device_full")])
     for d in devices:
         label = d.get("label", "Устройство").split(" ", 1)[-1]
         rows.append([
-            InlineKeyboardButton(text=f"📋 Ссылка · {label}", copy_text={"text": _sub_url(str(d["uuid"]))}),
-            InlineKeyboardButton(text="🗑", callback_data=f"hub_device_del:{d['uuid']}"),
+            InlineKeyboardButton(text=f"Ключ · {label}", copy_text={"text": _sub_url(str(d["uuid"]))}),
+            InlineKeyboardButton(text="Удалить", callback_data=f"hub_device_del:{d['uuid']}"),
         ])
-    rows.append([InlineKeyboardButton(text="📋 Основное устройство", copy_text={"text": _sub_url(str(user.vless_uuid))})])
-    if total < MAX_DEVICES:
-        rows.append([InlineKeyboardButton(text="➕ Добавить устройство", callback_data="hub_device_add")])
-    else:
-        rows.append([InlineKeyboardButton(text="🔒 Лимит 3 устройства достигнут", callback_data="hub_device_full")])
-    rows.append([InlineKeyboardButton(text="🔄 Сбросить привязку устройств", callback_data="hub_device_reset")])
-    rows.append([InlineKeyboardButton(text="🏠 В меню", callback_data="hub_home")])
+    rows.append([
+        InlineKeyboardButton(text="Сбросить привязку", callback_data="hub_device_reset"),
+        InlineKeyboardButton(text="В меню", callback_data="hub_home"),
+    ])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def add_device_label_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📱 Телефон", callback_data="hub_device_add:phone")],
-        [InlineKeyboardButton(text="💻 Ноутбук", callback_data="hub_device_add:laptop")],
-        [InlineKeyboardButton(text="📺 ТВ / приставка", callback_data="hub_device_add:tv")],
-        [InlineKeyboardButton(text="📟 Планшет", callback_data="hub_device_add:tablet")],
-        [InlineKeyboardButton(text="📦 Другое устройство", callback_data="hub_device_add:other")],
-        [InlineKeyboardButton(text="← Назад", callback_data="hub_devices")],
+        [InlineKeyboardButton(text="Телефон", callback_data="hub_device_add:phone"),
+         InlineKeyboardButton(text="Ноутбук", callback_data="hub_device_add:laptop")],
+        [InlineKeyboardButton(text="Планшет", callback_data="hub_device_add:tablet"),
+         InlineKeyboardButton(text="ТВ / приставка", callback_data="hub_device_add:tv")],
+        [InlineKeyboardButton(text="Другое", callback_data="hub_device_add:other"),
+         InlineKeyboardButton(text="Назад", callback_data="hub_devices")],
     ])
 
 
@@ -174,19 +170,20 @@ def routing_text_keyboard(user: User) -> tuple[str, InlineKeyboardMarkup]:
     tor = prefs.get("torrents_blocked", True)
     ai = prefs.get("ai_proxy", True)
     text = (
-        "🎛 <b>Маршрутизация</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        "<b>Автоматически</b>\n"
-        "🇷🇺 Российские сайты, банки и Госуслуги → <b>Москва</b>\n"
-        "🌍 Остальной интернет → быстрый зарубежный выход\n\n"
-        "Выберите, что включить. Изменения применяются сразу и действуют на <b>все ваши устройства</b>.\n\n"
-        "Текущие настройки:"
+        "<b>Маршрутизация</b>\n"
+        "<blockquote>Российские сайты → Москва\n"
+        "Остальной интернет → зарубежный выход</blockquote>\n"
+        "Переключатели действуют на все ваши устройства и применяются сразу.\n\n"
+        "<b>Текущие настройки</b>"
     )
+    ads_label = "Реклама: блок" if ads else "Реклама: пропуск"
+    tor_label = "Торренты: блок" if tor else "Торренты: вкл"
+    ai_label = "AI: отдельный" if ai else "AI: обычный"
     kb = [
-        [InlineKeyboardButton(text=f"{'🟢' if ads else '⚪'} Реклама: {'блокировать' if ads else 'не блокировать'}", callback_data="hub_route:ads_blocked")],
-        [InlineKeyboardButton(text=f"{'🟢' if tor else '⚪'} Торренты: {'блокировать' if tor else 'разрешить'}", callback_data="hub_route:torrents_blocked")],
-        [InlineKeyboardButton(text=f"{'🟢' if ai else '⚪'} AI-сервисы: {'через отдельный выход' if ai else 'через обычный маршрут'}", callback_data="hub_route:ai_proxy")],
-        [InlineKeyboardButton(text="← Назад", callback_data="hub_home")],
+        [InlineKeyboardButton(text=ads_label, callback_data="hub_route:ads_blocked"),
+         InlineKeyboardButton(text=tor_label, callback_data="hub_route:torrents_blocked")],
+        [InlineKeyboardButton(text=ai_label, callback_data="hub_route:ai_proxy"),
+         InlineKeyboardButton(text="Назад", callback_data="hub_more")],
     ]
     return text, InlineKeyboardMarkup(inline_keyboard=kb)
 
@@ -215,7 +212,7 @@ async def hub_home(callback: CallbackQuery, user_service) -> None:
 @router.callback_query(F.data == "hub_more")
 async def hub_more(callback: CallbackQuery) -> None:
     await callback.message.edit_text(
-        "⚙️ <b>Управление</b>\n\nВыберите раздел — всё остальное осталось здесь, чтобы главный экран был чистым.",
+        "<b>Настройки</b>\n\nВыберите раздел.",
         parse_mode="HTML", reply_markup=hub_more_keyboard()
     )
     await callback.answer()
