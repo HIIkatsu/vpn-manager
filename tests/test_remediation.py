@@ -58,3 +58,12 @@ class OutboxRevocationTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class SubscriptionExpiryCompatibilityTests(unittest.TestCase):
+    def test_expired_signed_link_is_allowed_only_when_requested(self):
+        from app.core.security import sign_subscription_token, verify_subscription_token
+        signature = sign_subscription_token('user-id', 1)
+        self.assertFalse(verify_subscription_token('user-id', 1, signature))
+        self.assertTrue(verify_subscription_token('user-id', 1, signature, allow_expired=True))
+        self.assertFalse(verify_subscription_token('user-id', 1, '0' * 64, allow_expired=True))
+

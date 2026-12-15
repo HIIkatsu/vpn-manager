@@ -156,8 +156,12 @@ def sign_subscription_token(user_uuid: str, expires_at: int, secret: str | None 
     return hmac.new(signing_secret.encode(), payload.encode(), sha256).hexdigest()
 
 
-def verify_subscription_token(user_uuid: str, expires_at: int, signature: str, secret: str | None = None) -> bool:
-    if expires_at < int(time.time()):
+def verify_subscription_token(user_uuid: str, expires_at: int, signature: str, secret: str | None = None, *, allow_expired: bool = False) -> bool:
+    # VPN apps keep the same subscription URL and refresh it for months. An expired
+    # timestamp invalidates newly issued links by default, while allow_expired lets a
+    # previously issued, correctly signed link keep working without reopening the
+    # unsigned legacy-subscription hole.
+    if not allow_expired and expires_at < int(time.time()):
         return False
     expected = sign_subscription_token(user_uuid, expires_at, secret)
     return hmac.compare_digest(expected, signature)

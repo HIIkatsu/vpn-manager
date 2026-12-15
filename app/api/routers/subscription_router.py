@@ -66,7 +66,7 @@ async def tg_free_subscription(request: Request):
 async def get_subscription(request: Request, sub_id: str, os: str = "android", exp: int | None = None, sig: str | None = None, session: AsyncSession = Depends(get_read_session)):
     client_ip = client_ip_from_request(request)
     _enforce_rate_limit(f"subscription:{sub_id}:{client_ip}", settings.SUBSCRIPTION_RATE_LIMIT_PER_MINUTE)
-    if not (exp and sig and verify_subscription_token(sub_id, exp, sig)):
+    if not (exp and sig and verify_subscription_token(sub_id, exp, sig, allow_expired=True)):
         return Response(content="", status_code=403)
     if sub_id.isdigit() and len(sub_id) < 15:
         user = (await session.execute(select(User).where(User.telegram_id == int(sub_id)))).scalars().first()
