@@ -22,6 +22,7 @@ from app.core.security import (
     split_csv,
 )
 from app.core.settings import settings
+from app.core.pricing import VALID_PLAN_DAYS
 from app.db.models import OutboxEvent, Payment, User
 from app.db.repositories.outbox_repo import OutboxRepository
 from app.services.yookassa_service import YooKassaService
@@ -145,22 +146,6 @@ async def yookassa_webhook(request: Request, session: AsyncSession = Depends(get
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook processing failed")
 
 
-
-
-    replay_key = f"anypay:{transaction_id}"
-    if not webhook_replay_guard.mark_if_fresh(replay_key, settings.WEBHOOK_REPLAY_TTL_SECONDS):
-        return Response(content="OK", status_code=200)
-
-    try:
-        tg_id = int(str(pay_id)) if len(str(pay_id)) <= 11 else int(str(pay_id)[:-3])
-        days = 365 if float(amount) >= 900 else 90 if float(amount) >= 250 else 30
-        await activate_subscription(session, tg_id, days, "anypay", str(transaction_id))
-    except Exception:
-        logger.exception("AnyPay webhook processing failed")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook processing failed")
-    return Response(content="OK", status_code=200)
-
-
 @router.post("/api/cryptobot/webhook")
 async def cryptobot_webhook(request: Request, session: AsyncSession = Depends(get_write_session)):
     client_ip = client_ip_from_request(request)
@@ -189,8 +174,10 @@ async def cryptobot_webhook(request: Request, session: AsyncSession = Depends(ge
             if not webhook_replay_guard.mark_if_fresh(replay_key, settings.WEBHOOK_REPLAY_TTL_SECONDS):
                 return Response(status_code=200, content="OK")
             parts = data["payload"]["payload"].split("_")
-            if len(parts) >= 2:
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit() and int(parts[1]) in VALID_PLAN_DAYS:
                 await activate_subscription(session, int(parts[0]), int(parts[1]), "crypto", invoice_id)
+            else:
+                logger.warning("Rejected CryptoBot invoice with invalid payload")
     except Exception:
         logger.exception("CryptoBot webhook processing failed")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook processing failed")

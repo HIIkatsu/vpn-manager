@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import model_validator, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str
 
     BOT_TOKEN: str
+    MISTRAL_API_KEY: SecretStr = SecretStr("")
+    MISTRAL_MODEL: str = "mistral-medium-latest"
     WEBHOOK_URL: str
     WEBHOOK_SECRET: str | None = None
 
@@ -49,11 +51,11 @@ class Settings(BaseSettings):
     BILLING_PROCESSING_STALE_AFTER_SECONDS: int = 300
 
     SYNC_NODES_TOKEN: str
-    SYNC_NODES_IP_ALLOWLIST: str = "132.243.194.119/32,194.50.94.177/32,150.251.152.174/32"
+    SYNC_NODES_IP_ALLOWLIST: str = "132.243.194.119/32,194.50.94.177/32,150.251.152.126/32"
     SYNC_PUSH_NODES: str = ""
     SYNC_PUSH_TIMEOUT_SECONDS: float = 5.0
 
-    FINLAND_PUBLIC_IP: str = "150.251.152.174"
+    FINLAND_PUBLIC_IP: str = "150.251.152.126"
     GERMANY_PUBLIC_IP: str = "132.243.194.119"
     NETHERLANDS_PUBLIC_IP: str = "194.50.94.177"
     RUSSIA_BALANCER_IP: str = "132.243.230.173"

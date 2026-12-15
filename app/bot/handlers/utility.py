@@ -136,3 +136,92 @@ async def subscription_callback(callback: CallbackQuery, user_service: UserServi
         reply_markup=subscription_keyboard(),
     )
     await callback.answer()
+
+
+@router.message(Command("status"))
+@router.message(Command("ping"))
+async def admin_status_handler(message: Message) -> None:
+    # Restrict to admin
+    if message.from_user.id != 840649258:
+        return
+
+    import os, socket, time, subprocess
+
+    # 1. Local Helsinki metrics via /proc
+    load_str = "н/д"
+    try:
+        with open("/proc/loadavg", "r") as f:
+            load_str = f.read().split()[0]
+    except Exception:
+        pass
+
+    ram_str = "н/д"
+    try:
+        mem = {}
+        with open("/proc/meminfo", "r") as f:
+            for line in f:
+                parts = line.split(":")
+                if len(parts) == 2:
+                    mem[parts[0].strip()] = int(parts[1].split()[0])
+        total = mem.get("MemTotal", 0) / 1024 / 1024
+        avail = mem.get("MemAvailable", 0) / 1024 / 1024
+        used = total - avail
+        pct = (used / total * 100) if total > 0 else 0
+        ram_str = f"{used:.1f} GB / {total:.1f} GB ({pct:.0f}%)"
+    except Exception:
+        pass
+
+    disk_str = "н/д"
+    try:
+        st = os.statvfs("/")
+        free_gb = (st.f_bavail * st.f_frsize) / (1024**3)
+        total_gb = (st.f_blocks * st.f_frsize) / (1024**3)
+        disk_str = f"{free_gb:.1f} GB свободно из {total_gb:.1f} GB"
+    except Exception:
+        pass
+
+    # Services status
+    try:
+        res = subprocess.run(["systemctl", "is-active", "xray"], capture_output=True, text=True, timeout=2)
+        xray_st = res.stdout.strip()
+    except Exception:
+        xray_st = "н/д"
+
+    proxy_st = "🔴 Недоступен"
+    try:
+        start_p = time.time()
+        with socket.create_connection(('45.145.57.236', 13909), timeout=1.5):
+            rtt_p = round((time.time() - start_p) * 1000, 1)
+            proxy_st = f"🟢 Основной ({rtt_p} ms)"
+    except Exception:
+        proxy_st = "🔴 Недоступен"
+
+    # 2. Moscow RTT
+    start = time.time()
+    try:
+        with socket.create_connection(("132.243.230.173", 10444), timeout=2.0):
+            moscow_rtt = f"{round((time.time() - start) * 1000, 1)} ms"
+            moscow_st = "🟢 Онлайн"
+    except Exception:
+        moscow_rtt = "таймаут"
+        moscow_st = "🔴 Недоступен"
+
+    msg = (
+        "🖥 <b>Диагностика серверов AnKo VPN</b>\n\n"
+        "📍 <b>Хельсинки (Exit & AI):</b>\n"
+        f"• Xray: {'🟢 Активен' if xray_st == 'active' else '🔴 ' + xray_st}\n"
+        f"• AI Прокси (Proxy6 США): {proxy_st}\n"
+        f"• Нагрузка (Load): <b>{load_str}</b>\n"
+        f"• Память RAM: <b>{ram_str}</b>\n"
+        f"• Диск: <b>{disk_str}</b>\n\n"
+        "📍 <b>Москва (Транзит & РФ сервисы):</b>\n"
+        f"• Статус: {moscow_st}\n"
+        f"• Задержка (RTT): <b>{moscow_rtt}</b>\n\n"
+        "⚡ <b>Сетевой разгон:</b>\n"
+        "• Алгоритм ядра: <b>Google BBR</b>\n"
+        "• Буферы Xray: <b>1024 KB (Разблокирован)</b>\n"
+        "• MTU Probing: <b>Включено (Анти-глушилка LTE)</b>\n"
+        "• AdBlock: <b>Активен</b>"
+    )
+    await message.answer(msg, parse_mode="HTML")
+

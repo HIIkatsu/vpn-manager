@@ -12,6 +12,7 @@ from app.db.models.promocode import Promocode, UserPromocode
 from app.db.models import Payment
 from app.core.container import get_billing_service
 from app.core.settings import settings
+from app.core.pricing import days_for_payment_amount
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -79,7 +80,11 @@ async def subscription_pay_callback(callback: CallbackQuery, user_service: UserS
     user = await user_service.get_by_telegram_id(callback.from_user.id)
     if not user: return
     amount = float(callback.data.split("_")[-1])
-    days, amount_ym, amount_str = (30 if amount == 100.0 else 90 if amount == 250.0 else 365), str(int(amount)), f"{amount:.2f}"
+    days = days_for_payment_amount(amount)
+    if days is None:
+        await callback.message.edit_text("Не удалось распознать тариф. Откройте меню подписки и выберите тариф заново.")
+        return
+    amount_ym, amount_str = str(int(amount)), f"{amount:.2f}"
     
     yk_url = ""
     try:

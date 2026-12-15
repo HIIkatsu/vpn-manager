@@ -17,13 +17,13 @@ class OutboxRepository(BaseRepository[OutboxEvent]):
         existing = await self.session.scalar(select(OutboxEvent).where(OutboxEvent.dedup_key.like(f"{dedup_key}%")))
         if existing:
             return existing
-            
+
         nodes = [n.name for n in _configured_nodes()] + ["local"]
         try:
             payload = json.loads(payload_json)
         except Exception:
             payload = {}
-            
+
         # Create one event PER target node! This guarantees fully isolated queues.
         first_event = None
         for node in nodes:
@@ -40,7 +40,7 @@ class OutboxRepository(BaseRepository[OutboxEvent]):
             self.session.add(event)
             if first_event is None:
                 first_event = event
-                
+
         return first_event
 
     async def claim_pending_batch(self, limit: int) -> list[OutboxEvent]:
@@ -48,16 +48,17 @@ class OutboxRepository(BaseRepository[OutboxEvent]):
         stale_before = now - timedelta(minutes=10)
         await self.session.execute(
             update(OutboxEvent)
-            .where(OutboxEvent.status == "processing", OutboxEvent.locked_at.is_not(None), OutboxEvent.locked_at <= stale_before)
+            .where(OutboxEvent.event_type != "telegram.admin_notification", OutboxEvent.status == "processing", OutboxEvent.locked_at.is_not(None), OutboxEvent.locked_at <= stale_before)
             .values(status="pending", retry_at=now, locked_at=None)
         )
 
         stmt = (
             select(OutboxEvent.id)
             .where(
+                OutboxEvent.event_type != "telegram.admin_notification",
                 OutboxEvent.status == "pending",
                 or_(OutboxEvent.retry_at.is_(None), OutboxEvent.retry_at <= now),
-                OutboxEvent.attempts < self.max_attempts,
+                or_(OutboxEvent.attempts < self.max_attempts, OutboxEvent.event_type == "xray.remove_client"),
             )
             .order_by(OutboxEvent.created_at.asc())
             .limit(limit)
@@ -75,7 +76,7 @@ class OutboxRepository(BaseRepository[OutboxEvent]):
                     OutboxEvent.id == event_id,
                     OutboxEvent.status == "pending",
                     or_(OutboxEvent.retry_at.is_(None), OutboxEvent.retry_at <= now),
-                    OutboxEvent.attempts < self.max_attempts,
+                    or_(OutboxEvent.attempts < self.max_attempts, OutboxEvent.event_type == "xray.remove_client"),
                 )
                 .values(
                     status="processing",
@@ -106,7 +107,9 @@ class OutboxRepository(BaseRepository[OutboxEvent]):
     def mark_failed(self, event: OutboxEvent, error: str) -> None:
         event.last_error = error
         event.locked_at = None
-        if event.attempts >= self.max_attempts:
+        # Revocation must never expire while a node is unreachable. Adds/updates may stop
+        # after max_attempts, but client removals keep being retried until confirmed.
+        if event.attempts >= self.max_attempts and event.event_type != "xray.remove_client":
             event.status = "failed"
             event.retry_at = None
             return

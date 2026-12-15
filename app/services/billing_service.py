@@ -9,6 +9,7 @@ from app.db.models import User
 from app.core.security import DistributedLock
 from app.core.logging_utils import log_context
 from app.core.settings import settings
+from app.core.pricing import days_for_payment_amount
 from app.db.repositories.payment_repo import PaymentRepository
 from app.db.repositories.user_repo import UserRepository
 from app.services.xray_manager import XrayManager
@@ -51,12 +52,17 @@ class BillingService:
                 payment.processing_started_at = None
                 await self.session.flush()
                 return False
+            days = days_for_payment_amount(payment.amount)
+            if days is None:
+                payment.status = "invalid_amount"
+                payment.processing_started_at = None
+                await self.session.flush()
+                self.logger.error("Rejected payment with unsupported amount", extra=log_context(payment_id=payment.payment_id))
+                return False
             payment.status = "success"
             payment.processing_started_at = None
             if event_id: payment.processed_event_id = event_id
             user.is_active = True
-            amt = float(payment.amount)
-            days = 365 if amt >= 900.0 else 90 if amt >= 250.0 else 30
             now = datetime.now(timezone.utc)
             if user.sub_end_date is None or user.sub_end_date < now:
                 user.sub_end_date = now + timedelta(days=days)

@@ -65,7 +65,7 @@ class XrayManager:
                 for tag in tags:
                     if "transit" in tag.lower():
                         continue
-                    flow = "xtls-rprx-vision" if "ws" not in tag.lower() else ""
+                    flow = "" if any(t in tag.lower() for t in ("ws", "xhttp")) else "xtls-rprx-vision"
                     account_bytes = _build_vless_account_message(uuid, flow=flow)
                     typed_account = typed_message_pb2.TypedMessage(type="xray.proxy.vless.Account", value=account_bytes)
                     user = user_pb2.User(email=email, account=typed_account)
