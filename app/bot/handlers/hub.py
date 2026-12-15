@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+import logging
+import time
+from datetime import datetime, timezone
+
+from aiogram import F, Router
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
+from sqlalchemy import select
+
+from app.bot.handlers.profile import _fetch_user_traffic_bytes, format_bytes
+from app.bot.keyboards.main import main_inline_keyboard, main_keyboard
+from app.core.security import sign_subscription_token
+from app.core.settings import settings
+from app.db.models import User
+from app.services.device_service import MAX_DEVICES, device_count, extra_devices, new_device
+from app.services.routing_preferences import rebuild_user_routing_rules
+
+router = Router()
+logger = logging.getLogger(__name__)
+
+LABELS = {
+    "phone": "📱 Телефон",
+    "laptop": "💻 Ноутбук",
+    "tv": "📺 ТВ / приставка",
+    "tablet": "📟 Планшет",
+    "other": "📦 Другое устройство",
+}
+ROUTE_BUTTONS = {
+    "ads_blocked": ("🛡 Реклама", "Реклама заблокирована", "Реклама пропускается"),
+    "torrents_blocked": ("🌊 Торренты", "Торренты заблокированы", "Торренты разрешены"),
+    "ai_proxy": ("🤖 AI-сервисы", "AI через отдельный выход", "AI через обычный маршрут"),
+}
+
+
+def _sub_url(credential_uuid: str, os_name: str = "android") -> str:
+    expires_at = int(time.time()) + settings.SUBSCRIPTION_TOKEN_TTL_SECONDS
+    signature = sign_subscription_token(credential_uuid, expires_at)
+    return f"https://{settings.WEBHOOK_URL_DOMAIN}/webhook/sub/{credential_uuid}?os={os_name}&exp={expires_at}&sig={signature}"
+
+
+def _is_active(user: User) -> bool:
+    if not user.is_active:
+        return False
+    if user.sub_end_date is None:
+        return True
+    end = user.sub_end_date.replace(tzinfo=timezone.utc) if user.sub_end_date.tzinfo is None else user.sub_end_date
+    return end > datetime.now(timezone.utc)
+
+
+def home_text(user: User) -> str:
+    active = _is_active(user)
+    if active:
+        status = "🟢 <b>Подключение активно</b>"
+    elif user.is_active:
+        status = "🟡 <b>Срок подписки истёк</b>"
+    else:
+        status = "⚪ <b>Подписка не активна</b>"
+    if user.sub_end_date:
+        end = user.sub_end_date.strftime("%d.%m.%Y, %H:%M")
+        until = f"до <b>{end}</b>"
+    else:
+        until = "<b>без ограничения срока</b>"
+    used = int(user.traffic_total_bytes or 0)
+    return (
+        "✦ <b>AnKo Smart VPN</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        f"{status}\n"
+        f"📅 Доступ {until}\n"
+        f"📱 Устройства: <b>{device_count(user)}</b> из <b>{MAX_DEVICES}</b>\n"
+        f"📊 Трафик: <b>{format_bytes(used)}</b>\n\n"
+        "<i>Один профиль — весь интернет. Российские сервисы идут через Москву, остальное — через быстрый зарубежный выход.</i>"
+    )
+
+
+def home_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🚀 Подключить VPN", callback_data="menu_connect"),
+         InlineKeyboardButton(text="📱 Устройства", callback_data="hub_devices")],
+        [InlineKeyboardButton(text="👤 Профиль", callback_data="menu_profile"),
+         InlineKeyboardButton(text="💳 Подписка", callback_data="menu_subscription")],
+        [InlineKeyboardButton(text="🎛 Маршрутизация", callback_data="hub_routing"),
+         InlineKeyboardButton(text="📡 Статус", callback_data="menu_status")],
+        [InlineKeyboardButton(text="🎁 Пригласить друга", callback_data="menu_referral"),
+         InlineKeyboardButton(text="🆘 Помощь", callback_data="menu_help")],
+        [InlineKeyboardButton(text="📖 Инструкция", url="https://neurosmmai.ru/setup"),
+         InlineKeyboardButton(text="📜 Правила", url="https://telegra.ph/Politika-konfidencialnosti-05-31-52")],
+    ])
+
+
+def devices_text_keyboard(user: User) -> tuple[str, InlineKeyboardMarkup]:
+    devices = extra_devices(user)
+    total = 1 + len(devices)
+    text = (
+        "📱 <b>Ваши устройства</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        f"<b>{total} из {MAX_DEVICES}</b> слотов занято.\n\n"
+        "1. 🔑 Основное устройство\n"
+    )
+    for i, d in enumerate(devices, start=2):
+        text += f"{i}. {d.get('label', 'Устройство')} · <code>{str(d.get('uuid', ''))[:8]}…</code>\n"
+    text += "\n<i>Каждое устройство получает свой отдельный ключ. При достижении лимита удалите старое устройство.</i>"
+    rows = []
+    for d in devices:
+        label = d.get("label", "Устройство").split(" ", 1)[-1]
+        rows.append([
+            InlineKeyboardButton(text=f"📋 Ссылка · {label}", copy_text={"text": _sub_url(str(d["uuid"]))}),
+            InlineKeyboardButton(text="🗑", callback_data=f"hub_device_del:{d['uuid']}"),
+        ])
+    rows.append([InlineKeyboardButton(text="📋 Основное устройство", copy_text={"text": _sub_url(str(user.vless_uuid))})])
+    if total < MAX_DEVICES:
+        rows.append([InlineKeyboardButton(text="➕ Добавить устройство", callback_data="hub_device_add")])
+    else:
+        rows.append([InlineKeyboardButton(text="🔒 Лимит 3 устройства достигнут", callback_data="hub_device_full")])
+    rows.append([InlineKeyboardButton(text="🏠 В меню", callback_data="hub_home")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def add_device_label_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📱 Телефон", callback_data="hub_device_add:phone")],
+        [InlineKeyboardButton(text="💻 Ноутбук", callback_data="hub_device_add:laptop")],
+        [InlineKeyboardButton(text="📺 ТВ / приставка", callback_data="hub_device_add:tv")],
+        [InlineKeyboardButton(text="📟 Планшет", callback_data="hub_device_add:tablet")],
+        [InlineKeyboardButton(text="📦 Другое устройство", callback_data="hub_device_add:other")],
+        [InlineKeyboardButton(text="← Назад", callback_data="hub_devices")],
+    ])
+
+
+def routing_text_keyboard(user: User) -> tuple[str, InlineKeyboardMarkup]:
+    prefs = dict(getattr(user, "route_prefs", None) or {})
+    ads = prefs.get("ads_blocked", True)
+    tor = prefs.get("torrents_blocked", True)
+    ai = prefs.get("ai_proxy", True)
+    text = (
+        "🎛 <b>Маршрутизация</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>Автоматически</b>\n"
+        "🇷🇺 Российские сайты, банки и Госуслуги → <b>Москва</b>\n"
+        "🌍 Остальной интернет → быстрый зарубежный выход\n\n"
+        "Выберите, что включить. Изменения применяются сразу и действуют на <b>все ваши устройства</b>.\n\n"
+        "Текущие настройки:"
+    )
+    kb = [
+        [InlineKeyboardButton(text=f"{'🟢' if ads else '⚪'} Реклама: {'блокировать' if ads else 'не блокировать'}", callback_data="hub_route:ads_blocked")],
+        [InlineKeyboardButton(text=f"{'🟢' if tor else '⚪'} Торренты: {'блокировать' if tor else 'разрешить'}", callback_data="hub_route:torrents_blocked")],
+        [InlineKeyboardButton(text=f"{'🟢' if ai else '⚪'} AI-сервисы: {'через отдельный выход' if ai else 'через обычный маршрут'}", callback_data="hub_route:ai_proxy")],
+        [InlineKeyboardButton(text="← Назад", callback_data="hub_home")],
+    ]
+    return text, InlineKeyboardMarkup(inline_keyboard=kb)
+
+
+@router.callback_query(F.data == "hub_home")
+async def hub_home(callback: CallbackQuery, user_service) -> None:
+    user = await user_service.get_by_telegram_id(callback.from_user.id)
+    if not user:
+        await callback.answer("Профиль не найден", show_alert=True)
+        return
+    await callback.message.edit_text(home_text(user), parse_mode="HTML", reply_markup=home_keyboard())
+    await callback.answer()
+
+
+@router.callback_query(F.data == "hub_devices")
+async def hub_devices(callback: CallbackQuery, user_service) -> None:
+    user = await user_service.get_by_telegram_id(callback.from_user.id)
+    if not user:
+        await callback.answer("Профиль не найден", show_alert=True)
+        return
+    text, kb = devices_text_keyboard(user)
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "hub_device_full")
+async def hub_device_full(callback: CallbackQuery) -> None:
+    await callback.answer("Достигнут лимит 3 устройства. Удалите одно из списка, чтобы добавить новое.", show_alert=True)
+
+
+@router.callback_query(F.data == "hub_device_add")
+async def hub_device_add_menu(callback: CallbackQuery, user_service) -> None:
+    user = await user_service.get_by_telegram_id(callback.from_user.id)
+    if not user:
+        await callback.answer("Профиль не найден", show_alert=True)
+        return
+    if device_count(user) >= MAX_DEVICES:
+        await callback.answer("Лимит 3 устройства достигнут. Сначала удалите старое устройство.", show_alert=True)
+        return
+    await callback.message.edit_text(
+        "➕ <b>Новое устройство</b>\n\nВыберите тип — для какого устройства создаём отдельный ключ:",
+        parse_mode="HTML", reply_markup=add_device_label_keyboard()
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("hub_device_add:"))
+async def hub_device_add_create(callback: CallbackQuery, session) -> None:
+    kind = callback.data.split(":", 1)[1]
+    if kind not in LABELS:
+        await callback.answer("Неизвестный тип устройства", show_alert=True)
+        return
+    user = await session.scalar(select(User).where(User.telegram_id == callback.from_user.id).with_for_update())
+    if not user:
+        await callback.answer("Профиль не найден", show_alert=True)
+        return
+    devices = extra_devices(user)
+    if 1 + len(devices) >= MAX_DEVICES:
+        await callback.answer("Лимит 3 устройства достигнут. Сначала удалите старое устройство.", show_alert=True)
+        return
+    device = new_device(LABELS[kind])
+    user.extra_devices = devices + [device]
+    await session.commit()
+    text = (
+        "✅ <b>Устройство добавлено</b>\n\n"
+        f"{device['label']} — отдельный ключ готов.\n\n"
+        "Нажмите кнопку ниже, чтобы скопировать ссылку. На устройстве откройте приложение VPN → добавьте подписку → вставьте ссылку из буфера.\n\n"
+        "<i>Сервер применит новый ключ в течение ~10 секунд.</i>"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📋 Скопировать ссылку устройства", copy_text={"text": _sub_url(str(device["uuid"]))})],
+        [InlineKeyboardButton(text="📱 Мои устройства", callback_data="hub_devices")],
+        [InlineKeyboardButton(text="🏠 В меню", callback_data="hub_home")],
+    ])
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    await callback.answer("Устройство добавлено ✅")
+
+
+@router.callback_query(F.data.startswith("hub_device_del:"))
+async def hub_device_delete(callback: CallbackQuery, session, user_service) -> None:
+    device_uuid = callback.data.split(":", 1)[1]
+    user = await session.scalar(select(User).where(User.telegram_id == callback.from_user.id).with_for_update())
+    if not user:
+        await callback.answer("Профиль не найден", show_alert=True)
+        return
+    devices = extra_devices(user)
+    if not any(d.get("uuid") == device_uuid for d in devices):
+        await callback.answer("Устройство уже удалено", show_alert=True)
+        return
+    user.extra_devices = [d for d in devices if d.get("uuid") != device_uuid]
+    await session.commit()
+    text, kb = devices_text_keyboard(user)
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    await callback.answer("Устройство удалено. Доступ будет отозван в течение ~10 секунд.")
+
+
+@router.callback_query(F.data == "hub_routing")
+async def hub_routing(callback: CallbackQuery, user_service) -> None:
+    user = await user_service.get_by_telegram_id(callback.from_user.id)
+    if not user:
+        await callback.answer("Профиль не найден", show_alert=True)
+        return
+    text, kb = routing_text_keyboard(user)
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("hub_route:"))
+async def hub_route_toggle(callback: CallbackQuery, session) -> None:
+    key = callback.data.split(":", 1)[1]
+    if key not in ROUTE_BUTTONS:
+        await callback.answer("Неизвестная настройка", show_alert=True)
+        return
+    await callback.answer("Применяю настройку…")
+    user = await session.scalar(select(User).where(User.telegram_id == callback.from_user.id).with_for_update())
+    if not user:
+        return
+    prefs = dict(user.route_prefs or {})
+    new_value = not bool(prefs.get(key, True))
+    old_prefs = dict(prefs)
+    prefs[key] = new_value
+    user.route_prefs = prefs
+    await session.commit()
+    try:
+        await rebuild_user_routing_rules(session)
+    except Exception:
+        logger.exception("Failed to apply routing preference %s for user %s", key, user.telegram_id)
+        user.route_prefs = old_prefs
+        await session.commit()
+        await callback.message.answer("Не удалось применить настройку. Попробуйте ещё раз чуть позже.")
+        return
+    text, kb = routing_text_keyboard(user)
+    try:
+        await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    except Exception:
+        pass

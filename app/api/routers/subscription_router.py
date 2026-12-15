@@ -70,8 +70,16 @@ async def get_subscription(request: Request, sub_id: str, os: str = "android", e
         return Response(content="", status_code=403)
     if sub_id.isdigit() and len(sub_id) < 15:
         user = (await session.execute(select(User).where(User.telegram_id == int(sub_id)))).scalars().first()
+        credential_uuid = user.vless_uuid if user else None
     else:
         user = (await session.execute(select(User).where(User.vless_uuid == sub_id))).scalars().first()
+        credential_uuid = sub_id if user else None
+        if user is None:
+            for candidate in (await session.scalars(select(User))).all():
+                if any(str(d.get('uuid')) == sub_id for d in (candidate.extra_devices or [])):
+                    user = candidate
+                    credential_uuid = sub_id
+                    break
         
     divider = lambda text: f"vless://00000000-0000-0000-0000-000000000000@127.0.0.1:80?type=tcp#{quote(text)}"
     if not user:
@@ -120,11 +128,11 @@ async def get_subscription(request: Request, sub_id: str, os: str = "android", e
                 custom_sni = "www.samsung.com"
             else:
                 custom_sni = getattr(settings, "VLESS_SNI", "www.samsung.com")
-        return f"vless://{user.vless_uuid}@{host}:{target_port}?encryption=none&security=reality&type=tcp&fp={fp}&pbk={pbk}&sni={custom_sni}&sid={custom_sid}&flow=xtls-rprx-vision#{quote(name)}"
+        return f"vless://{credential_uuid}@{host}:{target_port}?encryption=none&security=reality&type=tcp&fp={fp}&pbk={pbk}&sni={custom_sni}&sid={custom_sid}&flow=xtls-rprx-vision#{quote(name)}"
     divider = lambda text: f"vless://00000000-0000-0000-0000-000000000000@127.0.0.1:80?type=tcp#{quote(text)}"
 
     def make_xhttp(host, name):
-        return (f"vless://{user.vless_uuid}@{host}:443?encryption=none&security=tls"
+        return (f"vless://{credential_uuid}@{host}:443?encryption=none&security=tls"
                 f"&type=xhttp&mode=packet-up&fp=qq&sni=pay.neurosmmai.ru"
                 f"&host=pay.neurosmmai.ru&path=%2Fconnect-v2%2F&alpn=h2#{quote(name)}")
 
@@ -135,12 +143,12 @@ async def get_subscription(request: Request, sub_id: str, os: str = "android", e
         make_xhttp(host_ru, "🇪🇺 ⚡ Турбо-скорость"),
         divider("▼ 🌍 СТРАНЫ ▼"),
         make_tcp(host_ru, "🇫🇮 Финляндия 1", target_port=443, custom_sni="www.samsung.com"),
-        *make_country_profiles(str(user.vless_uuid), host_ru),
+        *make_country_profiles(str(credential_uuid), host_ru),
         make_tcp(host_ru, "🇷🇺 Россия (Без VPN)", target_port=settings.XRAY_RU_CLEAN_PORT, custom_sid=settings.XRAY_RU_CLEAN_SHORT_ID, custom_sni="ya.ru"),
         divider("▼ 🔄 ЗАПАСНЫЕ ▼"),
         make_tcp(host_ru, "🇫🇮 Финляндия 2", target_port=443, custom_sni="www.samsung.com"),
         make_tcp(host_ru, "🇪🇺 🛡️ LTE / 4G Анти-глушилка", target_port=settings.XRAY_MAIN_PORT, custom_sid=settings.XRAY_RU_WHITELIST_SHORT_ID, custom_sni="vk.com"),
-        *make_country_profiles(str(user.vless_uuid), host_fin_ip, countries=[("nl", "🇳🇱 Нидерланды 2")]),
+        *make_country_profiles(str(credential_uuid), host_fin_ip, countries=[("nl", "🇳🇱 Нидерланды 2")]),
         divider("▼ 🚀 СПЕЦИАЛЬНЫЕ ▼"),
         make_tcp(host_ru, "🇺🇸 📺 YouTube 4K", target_port=443, custom_sni="www.samsung.com"),
         make_tcp(host_ru, "🇺🇸 🤖 AI Hub (ChatGPT / Gemini / Claude)", target_port=443, custom_sni="www.samsung.com")

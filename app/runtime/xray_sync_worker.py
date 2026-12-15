@@ -19,6 +19,18 @@ from app.services.node_sync import ActivePushDispatcher
 
 logger = logging.getLogger("xray_sync_worker")
 
+
+def _build_db_state(users) -> Dict[str, str]:
+    """Build Xray desired state for primary and extra per-device credentials."""
+    state: Dict[str, str] = {}
+    for user in users:
+        state[user.vless_uuid] = str(user.telegram_id)
+        for device in list(getattr(user, 'extra_devices', None) or []):
+            device_uuid = device.get('uuid')
+            if device_uuid:
+                state[device_uuid] = f"{user.telegram_id}__device_{device_uuid}"
+    return state
+
 class XraySyncWorker:
     def __init__(self, interval: int = 10, concurrency: int = 50):
         self.interval = interval
@@ -158,7 +170,7 @@ class XraySyncWorker:
                         await session.execute(select(User).where(User.is_active.is_(True)))
                     ).scalars().all()
                     
-                db_state = {user.vless_uuid: str(user.telegram_id) for user in users}
+                db_state = _build_db_state(users)
                 db_uuids = set(db_state.keys())
                 local_uuids = set(self.local_state.keys())
                 

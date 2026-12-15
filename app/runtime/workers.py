@@ -16,6 +16,7 @@ from app.services.user_lifecycle import delete_user_with_relations
 from app.core.settings import settings
 from app.services.subscription_expiry import expire_locked_user
 from app.services.admin_console import record_daily_traffic
+from app.services.device_service import telegram_id_from_stats_key
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, URLInputFile
 
 logger = logging.getLogger(__name__)
@@ -111,17 +112,21 @@ async def traffic_stats_loop(interval_seconds: int = 60) -> None:
 
             if stats:
                 from sqlalchemy import update, bindparam
-                # telegram_id=0 is the internal transport identity between Moscow and Helsinki.
-                # Its Helsinki-side counters duplicate the same bytes already attributed to the
-                # real clients on the Moscow edge and must never reach user or daily totals.
-                telegram_ids = [int(k) for k in stats.keys() if str(k).isdigit() and int(k) != 0]
+                # Aggregate primary + extra per-device counters into one user. telegram_id=0 is
+                # the internal transport identity and must never reach user or daily totals.
+                tid_stats = {}
+                for stat_key, stat_value in stats.items():
+                    tid = telegram_id_from_stats_key(stat_key)
+                    if tid is not None and tid != 0:
+                        tid_stats[tid] = tid_stats.get(tid, 0) + int(stat_value)
+                telegram_ids = list(tid_stats)
                 chunk_size = 500
                 async with session_scope(async_session_maker) as session:
                     for i in range(0, len(telegram_ids), chunk_size):
                         chunk = telegram_ids[i:i + chunk_size]
                         updates = []
                         for tid in chunk:
-                            val = stats.get(str(tid), 0)
+                            val = tid_stats.get(tid, 0)
                             if val > 0:
                                 updates.append({"tid": tid, "inc": val})
                         if updates:

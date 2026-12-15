@@ -15,22 +15,16 @@ main_keyboard = ReplyKeyboardMarkup(
 
 main_inline_keyboard = InlineKeyboardMarkup(
     inline_keyboard=[
-        [InlineKeyboardButton(text="🚀 Быстрое подключение", callback_data="menu_connect")],
-        [
-            InlineKeyboardButton(text="👤 Мой профиль", callback_data="menu_profile"),
-            InlineKeyboardButton(text="💳 Тарифы и Оплата", callback_data="menu_subscription"),
-        ],
-        [
-            InlineKeyboardButton(text="📡 Состояние сети", callback_data="menu_status"),
-            InlineKeyboardButton(text="🆘 Не работает VPN", callback_data="menu_sos"),
-        ],
-        # Компонуем для модераторов: Инструкция и Оферта в один ряд
-        [
-            InlineKeyboardButton(text="📖 Инструкция", url="https://neurosmmai.ru/setup"),
-            InlineKeyboardButton(text="📜 Правила (Оферта)", url=DOC_URL)
-        ],
-        # Слово "Контакты" - это 100% триггер для прохождения модерации
-
+        [InlineKeyboardButton(text="🚀 Подключить VPN", callback_data="menu_connect"),
+         InlineKeyboardButton(text="📱 Устройства", callback_data="hub_devices")],
+        [InlineKeyboardButton(text="👤 Профиль", callback_data="menu_profile"),
+         InlineKeyboardButton(text="💳 Подписка", callback_data="menu_subscription")],
+        [InlineKeyboardButton(text="🎛 Маршрутизация", callback_data="hub_routing"),
+         InlineKeyboardButton(text="📡 Статус", callback_data="menu_status")],
+        [InlineKeyboardButton(text="🎁 Пригласить друга", callback_data="menu_referral"),
+         InlineKeyboardButton(text="🆘 Помощь", callback_data="menu_help")],
+        [InlineKeyboardButton(text="📖 Инструкция", url="https://neurosmmai.ru/setup"),
+         InlineKeyboardButton(text="📜 Правила", url=DOC_URL)],
     ]
 )
 

@@ -2,6 +2,7 @@ from sqlalchemy import Column, String
 from datetime import datetime, timezone
 
 from sqlalchemy import BigInteger, Boolean, DateTime, String
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.models.base import Base
@@ -22,5 +23,10 @@ class User(Base):
 
     # Тот, кто пригласил этого пользователя
     referrer_telegram_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+
+    # Per-device credentials: [{'uuid': ..., 'label': ...}] (the primary user.vless_uuid is device #1).
+    extra_devices: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    # Per-user category switches: {'ads_blocked': bool, 'torrents_blocked': bool, 'ai_proxy': bool}.
+    route_prefs: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
 
     payments: Mapped[list["Payment"]] = relationship(back_populates="user")
