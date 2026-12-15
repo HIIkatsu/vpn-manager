@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from app.services.device_service import device_count, device_emails, telegram_id_from_stats_key
+from app.services.device_service import device_count, device_emails, fingerprint_from_headers, telegram_id_from_stats_key
 from app.services.routing_preferences import apply_preference_rules
 
 
@@ -59,3 +59,27 @@ class RoutingPreferenceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FingerprintBindingTests(unittest.TestCase):
+    def test_hwid_wins_and_is_stable(self):
+        a = fingerprint_from_headers({'x-hwid': 'DEVICE-A', 'user-agent': 'foo'})
+        b = fingerprint_from_headers({'x-hwid': 'DEVICE-A', 'user-agent': 'bar'})
+        c = fingerprint_from_headers({'x-hwid': 'DEVICE-B', 'user-agent': 'foo'})
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c)
+        self.assertTrue(a.startswith('hwid:'))
+
+    def test_ua_ignores_version_changes(self):
+        a = fingerprint_from_headers({'user-agent': 'HiddifyNext/2.5.7 (linux; x64)'})
+        b = fingerprint_from_headers({'user-agent': 'hiddifynext 2.6.0 (linux; x64)'})
+        self.assertEqual(a, b)
+        self.assertTrue(a.startswith('ua:'))
+
+    def test_different_client_is_other_fingerprint(self):
+        a = fingerprint_from_headers({'user-agent': 'HiddifyNext/2.5.7 (android)'})
+        b = fingerprint_from_headers({'user-agent': 'v2rayNG/1.9.16 (android)'})
+        self.assertNotEqual(a, b)
+
+    def test_empty_headers_do_not_bind(self):
+        self.assertIsNone(fingerprint_from_headers({}))

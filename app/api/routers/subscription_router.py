@@ -14,6 +14,7 @@ from app.core.settings import settings
 from app.core.security import SharedRateLimiter, client_ip_from_request, sign_subscription_token, verify_subscription_token
 from app.core.container import get_billing_service
 from app.core.pricing import days_for_payment_amount
+from app.services.device_service import fingerprint_from_headers
 from app.bot.core import bot
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
@@ -63,7 +64,7 @@ async def tg_free_subscription(request: Request):
     return Response(content=encoded, media_type="application/octet-stream", headers=headers)
 
 @router.get("/webhook/sub/{sub_id}")
-async def get_subscription(request: Request, sub_id: str, os: str = "android", exp: int | None = None, sig: str | None = None, session: AsyncSession = Depends(get_read_session)):
+async def get_subscription(request: Request, sub_id: str, os: str = "android", exp: int | None = None, sig: str | None = None, session: AsyncSession = Depends(get_write_session)):
     client_ip = client_ip_from_request(request)
     _enforce_rate_limit(f"subscription:{sub_id}:{client_ip}", settings.SUBSCRIPTION_RATE_LIMIT_PER_MINUTE)
     if not (exp and sig and verify_subscription_token(sub_id, exp, sig, allow_expired=True)):
@@ -84,6 +85,22 @@ async def get_subscription(request: Request, sub_id: str, os: str = "android", e
     divider = lambda text: f"vless://00000000-0000-0000-0000-000000000000@127.0.0.1:80?type=tcp#{quote(text)}"
     if not user:
         return Response(content="", status_code=404)
+
+    fingerprint = fingerprint_from_headers(request.headers)
+    if fingerprint:
+        bindings = dict(user.device_bindings or {})
+        bound = bindings.get(credential_uuid)
+        if bound is None:
+            bindings[credential_uuid] = fingerprint
+            user.device_bindings = bindings
+            await session.commit()
+        elif bound != fingerprint:
+            return Response(
+                content="Этот ключ уже активирован на другом устройстве. Сбросьте привязку в боте: Устройства → Сбросить привязку.",
+                status_code=403,
+                media_type="text/plain",
+            )
+
     now_utc = datetime.now(timezone.utc)
     is_expired = not user.is_active
     if user.sub_end_date:

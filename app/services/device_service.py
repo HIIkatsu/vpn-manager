@@ -1,4 +1,6 @@
 from __future__ import annotations
+import hashlib
+import re
 from uuid import uuid4
 
 MAX_DEVICES = 3
@@ -28,3 +30,25 @@ def telegram_id_from_stats_key(key: object) -> int | None:
     if not prefix.isdigit():
         return None
     return int(prefix)
+
+
+def _normalize_ua(user_agent: str) -> str:
+    value = (user_agent or '').strip().lower()
+    value = re.sub(r'\b\d+(?:\.\d+)*\b', ' ', value)
+    value = value.replace('/', ' ')
+    return re.sub(r'\s+', ' ', value).strip()
+
+
+def fingerprint_from_headers(headers) -> str | None:
+    """Prefer a client-provided HWID; otherwise use a stable, hashed User-Agent fingerprint.
+
+    IP addresses are intentionally not used: mobile networks change them constantly.
+    """
+    for name in ('x-hwid', 'x-device-id', 'x-deviceid', 'x-client-id'):
+        value = (headers.get(name) or '').strip()
+        if value:
+            return 'hwid:' + hashlib.sha256(value.encode()).hexdigest()[:32]
+    normalized = _normalize_ua(headers.get('user-agent') or '')
+    if not normalized:
+        return None
+    return 'ua:' + hashlib.sha256(normalized.encode()).hexdigest()[:32]

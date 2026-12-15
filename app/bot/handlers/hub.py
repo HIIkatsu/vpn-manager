@@ -128,15 +128,18 @@ async def ensure_menu_button(user: User) -> None:
 def devices_text_keyboard(user: User) -> tuple[str, InlineKeyboardMarkup]:
     devices = extra_devices(user)
     total = 1 + len(devices)
+    bindings = dict(getattr(user, 'device_bindings', None) or {})
+    def mark(uuid_value):
+        return '✅ активировано' if bindings.get(str(uuid_value)) else '○ ожидает активации'
     text = (
         "📱 <b>Ваши устройства</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
         f"<b>{total} из {MAX_DEVICES}</b> слотов занято.\n\n"
-        "1. 🔑 Основное устройство\n"
+        f"1. 🔑 Основное устройство · {mark(user.vless_uuid)}\n"
     )
     for i, d in enumerate(devices, start=2):
-        text += f"{i}. {d.get('label', 'Устройство')} · <code>{str(d.get('uuid', ''))[:8]}…</code>\n"
-    text += "\n<i>Каждое устройство получает свой отдельный ключ. При достижении лимита удалите старое устройство.</i>"
+        text += f"{i}. {d.get('label', 'Устройство')} · {mark(d.get('uuid', ''))}\n"
+    text += "\n<i>UUID привязывается к устройству при первом обновлении подписки. Для переноса ключа на другое устройство нажмите «Сбросить привязку».</i>"
     rows = []
     for d in devices:
         label = d.get("label", "Устройство").split(" ", 1)[-1]
@@ -149,6 +152,7 @@ def devices_text_keyboard(user: User) -> tuple[str, InlineKeyboardMarkup]:
         rows.append([InlineKeyboardButton(text="➕ Добавить устройство", callback_data="hub_device_add")])
     else:
         rows.append([InlineKeyboardButton(text="🔒 Лимит 3 устройства достигнут", callback_data="hub_device_full")])
+    rows.append([InlineKeyboardButton(text="🔄 Сбросить привязку устройств", callback_data="hub_device_reset")])
     rows.append([InlineKeyboardButton(text="🏠 В меню", callback_data="hub_home")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -233,6 +237,22 @@ async def hub_device_full(callback: CallbackQuery) -> None:
     await callback.answer("Достигнут лимит 3 устройства. Удалите одно из списка, чтобы добавить новое.", show_alert=True)
 
 
+@router.callback_query(F.data == "hub_device_reset")
+async def hub_device_reset(callback: CallbackQuery, session) -> None:
+    user = await session.scalar(select(User).where(User.telegram_id == callback.from_user.id).with_for_update())
+    if not user:
+        await callback.answer("Профиль не найден", show_alert=True)
+        return
+    if not (user.device_bindings or {}):
+        await callback.answer("Привязок пока нет — устройства ещё не активировались.", show_alert=True)
+        return
+    user.device_bindings = {}
+    await session.commit()
+    text, kb = devices_text_keyboard(user)
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    await callback.answer("Привязка сброшена. Следующее обновление подписки на каждом устройстве активирует его ключ заново.", show_alert=True)
+
+
 @router.callback_query(F.data == "hub_device_add")
 async def hub_device_add_menu(callback: CallbackQuery, user_service) -> None:
     user = await user_service.get_by_telegram_id(callback.from_user.id)
@@ -298,6 +318,9 @@ async def hub_device_delete(callback: CallbackQuery, session, user_service) -> N
         await callback.answer("Устройство уже удалено", show_alert=True)
         return
     user.extra_devices = [d for d in devices if d.get("uuid") != device_uuid]
+    bindings = dict(user.device_bindings or {})
+    bindings.pop(device_uuid, None)
+    user.device_bindings = bindings
     await session.commit()
     if any(v is False for v in (user.route_prefs or {}).values()):
         try:

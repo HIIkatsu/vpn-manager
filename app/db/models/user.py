@@ -28,5 +28,7 @@ class User(Base):
     extra_devices: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     # Per-user category switches: {'ads_blocked': bool, 'torrents_blocked': bool, 'ai_proxy': bool}.
     route_prefs: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    # uuid -> hashed client fingerprint bound on first subscription activation.
+    device_bindings: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
 
     payments: Mapped[list["Payment"]] = relationship(back_populates="user")
