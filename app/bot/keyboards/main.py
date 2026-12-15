@@ -14,8 +14,8 @@ main_keyboard = ReplyKeyboardMarkup(
 
 main_inline_keyboard = InlineKeyboardMarkup(
     inline_keyboard=[
-        [InlineKeyboardButton(text="Подключить VPN", callback_data="menu_connect"),
-         InlineKeyboardButton(text="Настройки", callback_data="hub_more")],
+        [InlineKeyboardButton(text="🚀 Подключить VPN", callback_data="menu_connect", style="success"),
+         InlineKeyboardButton(text="⚙️ Настройки", callback_data="hub_more")],
     ]
 )
 
