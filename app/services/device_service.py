@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime, timedelta, timezone
 import hashlib
 import re
 from uuid import uuid4
@@ -52,3 +53,15 @@ def fingerprint_from_headers(headers) -> str | None:
     if not normalized:
         return None
     return 'ua:' + hashlib.sha256(normalized.encode()).hexdigest()[:32]
+
+
+DEVICE_RESET_COOLDOWN = timedelta(days=7)
+
+
+def reset_cooldown_remaining(last_reset, now=None) -> timedelta:
+    if last_reset is None:
+        return timedelta(0)
+    if last_reset.tzinfo is None:
+        last_reset = last_reset.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return max(DEVICE_RESET_COOLDOWN - (now - last_reset), timedelta(0))

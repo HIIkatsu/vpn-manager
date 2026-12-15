@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from app.services.device_service import device_count, device_emails, fingerprint_from_headers, telegram_id_from_stats_key
+from app.services.device_service import device_count, device_emails, fingerprint_from_headers, reset_cooldown_remaining, telegram_id_from_stats_key
 from app.services.routing_preferences import apply_preference_rules
 
 
@@ -83,3 +83,17 @@ class FingerprintBindingTests(unittest.TestCase):
 
     def test_empty_headers_do_not_bind(self):
         self.assertIsNone(fingerprint_from_headers({}))
+
+
+class DeviceResetCooldownTests(unittest.TestCase):
+    def test_first_reset_allowed(self):
+        from datetime import timedelta
+        self.assertEqual(reset_cooldown_remaining(None), timedelta(0))
+
+    def test_reset_blocked_for_seven_days(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        recent = now - timedelta(days=2)
+        old = now - timedelta(days=8)
+        self.assertGreater(reset_cooldown_remaining(recent, now), timedelta(days=4))
+        self.assertEqual(reset_cooldown_remaining(old, now), timedelta(0))

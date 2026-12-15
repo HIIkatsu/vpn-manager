@@ -30,5 +30,6 @@ class User(Base):
     route_prefs: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     # uuid -> hashed client fingerprint bound on first subscription activation.
     device_bindings: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    device_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     payments: Mapped[list["Payment"]] = relationship(back_populates="user")

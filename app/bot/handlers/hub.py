@@ -14,7 +14,7 @@ from app.bot.keyboards.main import main_inline_keyboard, main_keyboard
 from app.core.security import sign_subscription_token
 from app.core.settings import settings
 from app.db.models import User
-from app.services.device_service import MAX_DEVICES, device_count, extra_devices, new_device
+from app.services.device_service import MAX_DEVICES, device_count, extra_devices, new_device, reset_cooldown_remaining
 from app.services.routing_preferences import rebuild_user_routing_rules
 
 router = Router()
@@ -139,7 +139,7 @@ def devices_text_keyboard(user: User) -> tuple[str, InlineKeyboardMarkup]:
     )
     for i, d in enumerate(devices, start=2):
         text += f"{i}. {d.get('label', 'Устройство')} · {mark(d.get('uuid', ''))}\n"
-    text += "\n<i>UUID привязывается к устройству при первом обновлении подписки. Для переноса ключа на другое устройство нажмите «Сбросить привязку».</i>"
+    text += "\n<i>UUID привязывается к устройству при первом обновлении подписки. Сброс привязки — не чаще 1 раза в 7 дней.</i>"
     rows = []
     for d in devices:
         label = d.get("label", "Устройство").split(" ", 1)[-1]
@@ -246,7 +246,13 @@ async def hub_device_reset(callback: CallbackQuery, session) -> None:
     if not (user.device_bindings or {}):
         await callback.answer("Привязок пока нет — устройства ещё не активировались.", show_alert=True)
         return
+    wait = reset_cooldown_remaining(user.device_reset_at)
+    if wait.total_seconds() > 0:
+        days = (int(wait.total_seconds()) + 86399) // 86400
+        await callback.answer(f"Сброс привязки доступен раз в 7 дней. Повторите через {days} дн.", show_alert=True)
+        return
     user.device_bindings = {}
+    user.device_reset_at = datetime.now(timezone.utc)
     await session.commit()
     text, kb = devices_text_keyboard(user)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
